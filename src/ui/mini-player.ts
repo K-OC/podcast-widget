@@ -2,7 +2,15 @@ import type { PlayerController, ControlsConfig } from './player-controller.js';
 import { EventEmitter } from '../core/event-emitter.js';
 import type { PlayerEventMap } from '../core/types.js';
 import { ICONS, SPEED_OPTIONS, renderArtwork, renderSkipButton } from './html-templates.js';
-import { attachSeekTooltip, getEpisodeImage, hideBrokenImages, setArtwork } from './utils.js';
+import {
+  attachSeekKeyboard,
+  attachSeekTooltip,
+  getEpisodeImage,
+  hideBrokenImages,
+  setArtwork,
+  setSeekValue,
+  showPlayPause,
+} from './utils.js';
 
 export interface MiniPlayerOptions {
   container: HTMLElement;
@@ -81,14 +89,14 @@ export class MiniPlayer extends EventEmitter<Pick<PlayerEventMap, 'expand'>> {
       controlsHtml += `<select class="pw-speed-select" aria-label="Playback speed">${options}</select>`;
     }
     if (c.playlist) {
-      controlsHtml += `<button class="pw-btn pw-btn--mini pw-btn--playlist" aria-label="Toggle playlist">${ICONS.playlist}</button>`;
+      controlsHtml += `<button class="pw-btn pw-btn--mini pw-btn--playlist" aria-label="Playlist" aria-expanded="false">${ICONS.playlist}</button>`;
     }
     if (c.expand) {
       controlsHtml += `<button class="pw-btn pw-btn--expand" aria-label="Expand player">${ICONS.expand}</button>`;
     }
 
     const progressHtml = c.progress
-      ? `<div class="pw-mini-progress pw-progress-container" role="slider" aria-label="Seek" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100"><div class="pw-mini-progress-bar"></div></div>`
+      ? `<div class="pw-mini-progress pw-progress-container" role="slider" tabindex="0" aria-label="Seek" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100" aria-valuetext="00:00 of 00:00"><div class="pw-mini-progress-bar"></div></div>`
       : '';
 
     this.container.innerHTML = `
@@ -101,7 +109,7 @@ export class MiniPlayer extends EventEmitter<Pick<PlayerEventMap, 'expand'>> {
         <div class="pw-mini-controls">${controlsHtml}</div>
         ${progressHtml}
       </div>
-      ${c.playlist ? '<div class="pw-mini-playlist" style="display:none"></div>' : ''}
+      ${c.playlist ? '<div class="pw-mini-playlist" role="list" aria-label="Episodes" style="display:none"></div>' : ''}
     `;
 
     // Cache references
@@ -150,16 +158,15 @@ export class MiniPlayer extends EventEmitter<Pick<PlayerEventMap, 'expand'>> {
       this.progressContainer.addEventListener('click', handler);
       this.cleanupFns.push(() => this.progressContainer?.removeEventListener('click', handler));
       this.cleanupFns.push(attachSeekTooltip(this.progressContainer, () => engine.duration));
+      this.cleanupFns.push(attachSeekKeyboard(this.progressContainer, engine));
     }
 
     // Engine events
-    const onTimeUpdate = (d: { percentage: number }) => {
+    const onTimeUpdate = (d: { currentTime: number; duration: number; percentage: number }) => {
       if (this.progressBar) {
         this.progressBar.style.width = `${d.percentage}%`;
       }
-      if (this.progressContainer) {
-        this.progressContainer.setAttribute('aria-valuenow', Math.round(d.percentage).toString());
-      }
+      setSeekValue(this.progressContainer, d.currentTime, d.duration, d.percentage);
     };
     engine.on('time-update', onTimeUpdate);
     this.cleanupFns.push(() => engine.off('time-update', onTimeUpdate));
@@ -204,14 +211,14 @@ export class MiniPlayer extends EventEmitter<Pick<PlayerEventMap, 'expand'>> {
   }
 
   private updatePlayPauseState(playing: boolean): void {
-    if (this.playBtn) this.playBtn.style.display = playing ? 'none' : 'flex';
-    if (this.pauseBtn) this.pauseBtn.style.display = playing ? 'flex' : 'none';
+    showPlayPause(this.playBtn, this.pauseBtn, playing);
   }
 
   private togglePlaylist(): void {
     if (!this.playlistContainer) return;
     this.playlistOpen = !this.playlistOpen;
     this.playlistContainer.style.display = this.playlistOpen ? 'block' : 'none';
+    this.container.querySelector('.pw-btn--playlist')?.setAttribute('aria-expanded', String(this.playlistOpen));
     if (this.playlistOpen) {
       this.playlistContainer.innerHTML = this.controller.getPlaylistHtml(this.feedPageUrl);
       this.bindPlaylistClicks();
@@ -220,9 +227,9 @@ export class MiniPlayer extends EventEmitter<Pick<PlayerEventMap, 'expand'>> {
 
   private bindPlaylistClicks(): void {
     if (!this.playlistContainer) return;
-    this.playlistContainer.querySelectorAll('.pw-playlist-item').forEach((item) => {
+    this.playlistContainer.querySelectorAll('.pw-playlist-item[data-index]').forEach((item) => {
       item.addEventListener('click', (e) => {
-        if ((e.target as HTMLElement).closest('[data-feed-link]')) return;
+        if ((e.target as HTMLElement).closest('[data-feed-link]') || (e.target as HTMLElement).closest('[data-download]')) return;
         const index = parseInt((item as HTMLElement).dataset.index || '0');
         this.controller.playEpisode(index);
       });
@@ -231,8 +238,10 @@ export class MiniPlayer extends EventEmitter<Pick<PlayerEventMap, 'expand'>> {
 
   private updatePlaylistHighlight(index: number): void {
     if (!this.playlistContainer) return;
-    this.playlistContainer.querySelectorAll('.pw-playlist-item').forEach((item, i) => {
+    this.playlistContainer.querySelectorAll('.pw-playlist-item[data-index]').forEach((item, i) => {
       item.classList.toggle('pw-playing', i === index);
+      if (i === index) item.setAttribute('aria-current', 'true');
+      else item.removeAttribute('aria-current');
     });
   }
 

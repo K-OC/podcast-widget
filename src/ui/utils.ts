@@ -38,11 +38,11 @@ export function formatDate(pubDateTime?: string, pubDate?: string): { short: str
   return { short: pubDate || 'Unknown date', full: '' };
 }
 
-/** Escape HTML to prevent XSS in innerHTML. */
+/** Escape HTML to prevent XSS in innerHTML, including inside quoted attributes. */
 export function escapeHtml(str: string): string {
   const div = document.createElement('div');
   div.textContent = str;
-  return div.innerHTML;
+  return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 /** Get the best image URL for an episode. */
@@ -109,4 +109,85 @@ export function attachSeekTooltip(bar: HTMLElement, getDuration: () => number): 
     bar.removeEventListener('pointerleave', onLeave);
     tip.remove();
   };
+}
+
+/**
+ * Show the button matching the playback state. If the button being hidden had
+ * keyboard focus, move focus to its replacement so it isn't dropped to <body>.
+ */
+export function showPlayPause(playBtn: HTMLElement | null, pauseBtn: HTMLElement | null, playing: boolean): void {
+  const hiding = playing ? playBtn : pauseBtn;
+  const showing = playing ? pauseBtn : playBtn;
+  const hadFocus = !!hiding && document.activeElement === hiding;
+  if (playBtn) playBtn.style.display = playing ? 'none' : 'flex';
+  if (pauseBtn) pauseBtn.style.display = playing ? 'flex' : 'none';
+  if (hadFocus) showing?.focus();
+}
+
+/** Update a seek bar's slider semantics: percentage value plus a spoken time. */
+export function setSeekValue(bar: HTMLElement | null, currentTime: number, duration: number, percentage: number): void {
+  if (!bar) return;
+  bar.setAttribute('aria-valuenow', Math.round(percentage).toString());
+  bar.setAttribute('aria-valuetext', `${formatTime(currentTime)} of ${formatTime(duration)}`);
+}
+
+/** Keys a focused seek bar handles; Arrows step 5 seconds, Page keys step the configured skip. */
+const SEEK_STEP_SECONDS = 5;
+
+interface SeekTarget {
+  readonly currentTime: number;
+  readonly duration: number;
+  seek(seconds: number): void;
+  skipForward(seconds?: number): void;
+  skipBackward(seconds?: number): void;
+}
+
+/**
+ * Make a role="slider" seek bar operable from the keyboard: Left/Down and
+ * Right/Up step 5 seconds, PageDown/PageUp step the skip interval, Home/End
+ * jump to the start/end. Returns cleanup.
+ */
+export function attachSeekKeyboard(bar: HTMLElement, engine: SeekTarget): () => void {
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    switch (e.key) {
+      case 'ArrowLeft':
+      case 'ArrowDown':
+        engine.skipBackward(SEEK_STEP_SECONDS);
+        break;
+      case 'ArrowRight':
+      case 'ArrowUp':
+        engine.skipForward(SEEK_STEP_SECONDS);
+        break;
+      case 'PageDown':
+        engine.skipBackward();
+        break;
+      case 'PageUp':
+        engine.skipForward();
+        break;
+      case 'Home':
+        engine.seek(0);
+        break;
+      case 'End':
+        if (engine.duration > 0) engine.seek(engine.duration);
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+    // Handled here, so the full player's document-level shortcuts don't also act on it
+    e.stopPropagation();
+  };
+  bar.addEventListener('keydown', onKeyDown);
+  return () => bar.removeEventListener('keydown', onKeyDown);
+}
+
+/**
+ * True when a key press belongs to the focused element (typing, operating a
+ * button/link/control), so page-level shortcuts should leave it alone.
+ */
+export function isInteractiveTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  return !!target.closest('input, select, textarea, button, a[href], [role="slider"], [role="button"]');
 }

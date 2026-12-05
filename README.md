@@ -141,11 +141,21 @@ full.on('close', () => { /* cleanup, etc. */ });
 full.destroy();
 ```
 
-**Keyboard shortcuts** (when full player is visible):
+**Keyboard shortcuts** (when full player is visible; ignored while a button, link or form control has focus so they don't hijack it, and when Alt/Ctrl/Cmd is held):
 - `Space` / `k` — play/pause
 - `ArrowLeft` — skip backward
 - `ArrowRight` — skip forward
 - `Escape` — close
+- `Tab` / `Shift+Tab` — cycle through the player's controls (focus stays in the player while it's open)
+
+**Seek bar** (both players, once focused): `ArrowLeft`/`ArrowRight` step 5 seconds, `PageDown`/`PageUp` step the skip interval, `Home`/`End` jump to the start/end.
+
+### Accessibility
+
+- The full player container gets `role="dialog"` and `aria-modal="true"` (and `aria-label="Podcast player"` unless you set your own). `show()` moves focus to its close button and `hide()` returns focus to whatever had it before.
+- Every control has an accessible name; icons are hidden from assistive tech. The seek bar is a focusable `role="slider"` announcing e.g. "01:05 of 42:10".
+- Playlists are lists; each row has a play button named after the episode, and the playing row is marked `aria-current`.
+- Controls show a focus ring on keyboard focus, and transitions are turned off under `prefers-reduced-motion`.
 
 ## Core API
 

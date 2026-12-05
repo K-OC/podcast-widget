@@ -594,6 +594,11 @@
   outline: none;
 }
 
+.pw-volume-slider:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: 4px;
+}
+
 .pw-volume-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   width: 12px;
@@ -723,6 +728,20 @@
   color: var(--md-on-primary);
 }
 
+/* Transparent button over the whole row: the keyboard / screen reader way to
+   play it. The feed and download links sit above it (see .pw-episode-actions). */
+.pw-episode-play {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
 .pw-playlist-item.pw-loading,
 .pw-playlist-item.pw-empty {
   justify-content: center;
@@ -794,6 +813,8 @@
   gap: 4px;
   flex-shrink: 0;
   padding-left: 8px;
+  position: relative;
+  z-index: 1;
 }
 
 .pw-episode-duration {
@@ -860,6 +881,52 @@
 .pw-btn--download svg {
   width: 18px;
   height: 18px;
+}
+
+/* ================================================================
+   FOCUS
+   ================================================================ */
+
+.pw-btn:focus-visible,
+.pw-btn-close:focus-visible,
+.pw-progress-container:focus-visible,
+.pw-view-feed:focus-visible,
+.pw-download-btn:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: 2px;
+}
+
+.pw-view-feed:focus-visible,
+.pw-download-btn:focus-visible {
+  opacity: 1;
+}
+
+.pw-episode-play:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: -2px;
+}
+
+/* The playing row is filled with the primary colour */
+.pw-playlist-item.pw-playing .pw-episode-play:focus-visible,
+.pw-playlist-item.pw-playing .pw-view-feed:focus-visible,
+.pw-playlist-item.pw-playing .pw-download-btn:focus-visible {
+  outline-color: var(--md-on-primary);
+}
+
+/* ================================================================
+   REDUCED MOTION
+   ================================================================ */
+
+@media (prefers-reduced-motion: reduce) {
+  [class^="pw-"],
+  [class*=" pw-"],
+  [class^="pw-"]::before,
+  [class^="pw-"]::after,
+  [class*=" pw-"]::before,
+  [class*=" pw-"]::after {
+    transition: none !important;
+    animation: none !important;
+  }
 }
 
 /* ================================================================
