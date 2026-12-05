@@ -2,7 +2,22 @@ import type { PlayerController, ControlsConfig } from './player-controller.js';
 import { EventEmitter } from '../core/event-emitter.js';
 import type { PlayerEventMap } from '../core/types.js';
 import { ICONS, SPEED_OPTIONS, renderArtwork, renderSkipButton } from './html-templates.js';
-import { attachSeekTooltip, formatTime, getEpisodeImage, hideBrokenImages, setArtwork } from './utils.js';
+import {
+  attachSeekKeyboard,
+  attachSeekTooltip,
+  formatTime,
+  getEpisodeImage,
+  hideBrokenImages,
+  isInteractiveTarget,
+  setArtwork,
+  setSeekValue,
+  showPlayPause,
+} from './utils.js';
+
+let instanceCount = 0;
+
+/** Focusable elements, for moving focus into the dialog and keeping it there. */
+const FOCUSABLE = 'button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
 
 export interface FullPlayerOptions {
   container: HTMLElement;
@@ -24,6 +39,7 @@ export class FullPlayer extends EventEmitter<Pick<PlayerEventMap, 'close'>> {
   private controller: PlayerController;
   private controls: ControlsConfig;
   private feedPageUrl?: (feedId: number) => string;
+  private playlistHeaderId = `pw-playlist-header-${++instanceCount}`;
   private cleanupFns: (() => void)[] = [];
 
   // Element references
@@ -36,6 +52,8 @@ export class FullPlayer extends EventEmitter<Pick<PlayerEventMap, 'close'>> {
   private progressContainer: HTMLElement | null = null;
   private playlistEl: HTMLElement | null = null;
   private heroBg: HTMLElement | null = null;
+  /** Element focused before show(), given focus back on hide(). */
+  private returnFocusEl: HTMLElement | null = null;
 
   constructor(opts: FullPlayerOptions) {
     super();
@@ -68,17 +86,34 @@ export class FullPlayer extends EventEmitter<Pick<PlayerEventMap, 'close'>> {
 
     // Refresh playlist when opening
     this.refreshPlaylist();
+
+    // Modal dialog: move focus inside, remembering where to send it back
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) || !this.container.contains(active)) {
+      this.returnFocusEl = active instanceof HTMLElement && active !== document.body ? active : null;
+      this.container.querySelector<HTMLElement>('.pw-btn-close')?.focus();
+    }
   }
 
   hide(): void {
+    // Checked before hiding: the browser may drop focus from hidden elements
+    const hadFocus = this.container.contains(document.activeElement);
     this.container.style.display = 'none';
     if (this.backdrop) this.backdrop.style.display = 'none';
     document.body.style.overflow = '';
+
+    // Return focus to where it was before opening (e.g. the expand button)
+    const returnTo = this.returnFocusEl;
+    this.returnFocusEl = null;
+    if (returnTo?.isConnected && hadFocus) returnTo.focus();
+
     this.emit('close', undefined as never);
   }
 
+  /** Whether the player is shown — whether hidden inline (hide()) or by the host's stylesheet. */
   get isVisible(): boolean {
-    return this.container.style.display !== 'none';
+    if (this.container.style.display === 'none') return false;
+    return getComputedStyle(this.container).display !== 'none';
   }
 
   // ─── Render ────────────────────────────────────────────────────
@@ -122,12 +157,17 @@ export class FullPlayer extends EventEmitter<Pick<PlayerEventMap, 'close'>> {
     }
 
     const progressHtml = c.progress
-      ? `<div class="pw-progress pw-progress-container" role="slider" aria-label="Seek" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100"><div class="pw-progress-bar"></div></div>`
+      ? `<div class="pw-progress pw-progress-container" role="slider" tabindex="0" aria-label="Seek" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100" aria-valuetext="00:00 of 00:00"><div class="pw-progress-bar"></div></div>`
       : '';
 
     const playlistHtml = c.playlist
-      ? `<div class="pw-playlist"><div class="pw-playlist-header">Latest Episodes</div><div class="pw-playlist-items"><div class="pw-playlist-item pw-loading">Loading episodes...</div></div></div>`
+      ? `<div class="pw-playlist"><div class="pw-playlist-header" id="${this.playlistHeaderId}">Latest Episodes</div><div class="pw-playlist-items" role="list" aria-labelledby="${this.playlistHeaderId}"><div class="pw-playlist-item pw-loading" role="listitem">Loading episodes...</div></div></div>`
       : '';
+
+    // The container is a modal dialog over the page
+    this.container.setAttribute('role', 'dialog');
+    this.container.setAttribute('aria-modal', 'true');
+    if (!this.container.hasAttribute('aria-label')) this.container.setAttribute('aria-label', 'Podcast player');
 
     this.container.innerHTML = `
       <div class="pw-hero">
@@ -219,11 +259,24 @@ export class FullPlayer extends EventEmitter<Pick<PlayerEventMap, 'close'>> {
       this.progressContainer.addEventListener('click', handler);
       this.cleanupFns.push(() => this.progressContainer?.removeEventListener('click', handler));
       this.cleanupFns.push(attachSeekTooltip(this.progressContainer, () => engine.duration));
+      this.cleanupFns.push(attachSeekKeyboard(this.progressContainer, engine));
     }
 
-    // Keyboard shortcuts when player has focus
+    // Keyboard shortcuts while the player is open
     const onKeyDown = (e: KeyboardEvent) => {
       if (!this.isVisible) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        this.hide();
+        return;
+      }
+      if (e.key === 'Tab') {
+        this.trapFocus(e);
+        return;
+      }
+      // Leave browser shortcuts (e.g. Alt+Left) and keys meant for a focused
+      // control (Space on a button, arrows on the volume slider) alone
+      if (e.altKey || e.ctrlKey || e.metaKey || isInteractiveTarget(e.target)) return;
       switch (e.key) {
         case ' ':
         case 'k':
@@ -238,10 +291,6 @@ export class FullPlayer extends EventEmitter<Pick<PlayerEventMap, 'close'>> {
           e.preventDefault();
           engine.skipForward();
           break;
-        case 'Escape':
-          e.preventDefault();
-          this.hide();
-          break;
       }
     };
     document.addEventListener('keydown', onKeyDown);
@@ -252,9 +301,7 @@ export class FullPlayer extends EventEmitter<Pick<PlayerEventMap, 'close'>> {
       if (this.progressBar) {
         this.progressBar.style.width = `${d.percentage}%`;
       }
-      if (this.progressContainer) {
-        this.progressContainer.setAttribute('aria-valuenow', Math.round(d.percentage).toString());
-      }
+      setSeekValue(this.progressContainer, d.currentTime, d.duration, d.percentage);
       if (this.trackTimeEl) {
         this.trackTimeEl.textContent = `${formatTime(d.currentTime)} / ${formatTime(d.duration)}`;
       }
@@ -312,8 +359,26 @@ export class FullPlayer extends EventEmitter<Pick<PlayerEventMap, 'close'>> {
   }
 
   private updatePlayPauseState(playing: boolean): void {
-    if (this.playBtn) this.playBtn.style.display = playing ? 'none' : 'flex';
-    if (this.pauseBtn) this.pauseBtn.style.display = playing ? 'flex' : 'none';
+    showPlayPause(this.playBtn, this.pauseBtn, playing);
+  }
+
+  /** Keep Tab / Shift+Tab cycling within the open dialog. */
+  private trapFocus(e: KeyboardEvent): void {
+    const focusable = Array.from(this.container.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+      (el) => !(el as HTMLButtonElement).disabled && el.getClientRects().length > 0,
+    );
+    if (focusable.length === 0) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active = document.activeElement;
+    const inside = active instanceof HTMLElement && this.container.contains(active);
+    if (e.shiftKey && (active === first || !inside)) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (active === last || !inside)) {
+      e.preventDefault();
+      first.focus();
+    }
   }
 
   private refreshPlaylist(): void {
@@ -324,7 +389,7 @@ export class FullPlayer extends EventEmitter<Pick<PlayerEventMap, 'close'>> {
 
   private bindPlaylistClicks(): void {
     if (!this.playlistEl) return;
-    this.playlistEl.querySelectorAll('.pw-playlist-item').forEach((item) => {
+    this.playlistEl.querySelectorAll('.pw-playlist-item[data-index]').forEach((item) => {
       item.addEventListener('click', (e) => {
         if ((e.target as HTMLElement).closest('[data-feed-link]') || (e.target as HTMLElement).closest('[data-download]')) return;
         const index = parseInt((item as HTMLElement).dataset.index || '0');
@@ -335,8 +400,10 @@ export class FullPlayer extends EventEmitter<Pick<PlayerEventMap, 'close'>> {
 
   private updatePlaylistHighlight(index: number): void {
     if (!this.playlistEl) return;
-    this.playlistEl.querySelectorAll('.pw-playlist-item').forEach((item, i) => {
+    this.playlistEl.querySelectorAll('.pw-playlist-item[data-index]').forEach((item, i) => {
       item.classList.toggle('pw-playing', i === index);
+      if (i === index) item.setAttribute('aria-current', 'true');
+      else item.removeAttribute('aria-current');
     });
   }
 
@@ -385,5 +452,7 @@ export class FullPlayer extends EventEmitter<Pick<PlayerEventMap, 'close'>> {
     this.cleanupFns = [];
     this.removeAllListeners();
     this.container.innerHTML = '';
+    this.container.removeAttribute('role');
+    this.container.removeAttribute('aria-modal');
   }
 }

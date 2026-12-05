@@ -1,5 +1,18 @@
 import { describe, it, expect } from 'vitest';
-import { formatTime, formatDuration, formatDate, escapeHtml, getEpisodeImage, setArtwork, hideBrokenImages, attachSeekTooltip } from '../src/ui/utils.js';
+import {
+  formatTime,
+  formatDuration,
+  formatDate,
+  escapeHtml,
+  getEpisodeImage,
+  setArtwork,
+  hideBrokenImages,
+  attachSeekTooltip,
+  attachSeekKeyboard,
+  isInteractiveTarget,
+  setSeekValue,
+  showPlayPause,
+} from '../src/ui/utils.js';
 
 describe('formatTime', () => {
   it('formats seconds as MM:SS', () => {
@@ -55,7 +68,7 @@ describe('formatDate', () => {
 describe('escapeHtml', () => {
   it('escapes HTML characters', () => {
     expect(escapeHtml('<script>alert("xss")</script>')).toBe(
-      '&lt;script&gt;alert("xss")&lt;/script&gt;',
+      '&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;',
     );
   });
 
@@ -192,5 +205,89 @@ describe('attachSeekTooltip', () => {
     const { bar, cleanup } = setup(600);
     cleanup();
     expect(bar.querySelector('.pw-seek-tooltip')).toBeNull();
+  });
+});
+
+describe('showPlayPause', () => {
+  it('moves focus to the replacement button when the focused one hides', () => {
+    document.body.innerHTML = '<button id="play"></button><button id="pause" style="display:none"></button>';
+    const play = document.getElementById('play')!;
+    const pause = document.getElementById('pause')!;
+    play.focus();
+    showPlayPause(play, pause, true);
+    expect(play.style.display).toBe('none');
+    expect(pause.style.display).toBe('flex');
+    expect(document.activeElement).toBe(pause);
+    showPlayPause(play, pause, false);
+    expect(document.activeElement).toBe(play);
+  });
+
+  it("doesn't steal focus it didn't have", () => {
+    document.body.innerHTML = '<input id="other"><button id="play"></button><button id="pause"></button>';
+    const other = document.getElementById('other')!;
+    other.focus();
+    showPlayPause(document.getElementById('play'), document.getElementById('pause'), true);
+    expect(document.activeElement).toBe(other);
+  });
+});
+
+describe('setSeekValue', () => {
+  it('sets the percentage and a spoken time', () => {
+    const bar = document.createElement('div');
+    setSeekValue(bar, 65, 600, 10.8);
+    expect(bar.getAttribute('aria-valuenow')).toBe('11');
+    expect(bar.getAttribute('aria-valuetext')).toBe('01:05 of 10:00');
+  });
+});
+
+describe('attachSeekKeyboard', () => {
+  function setup() {
+    const bar = document.createElement('div');
+    const calls: string[] = [];
+    const engine = {
+      currentTime: 50,
+      duration: 100,
+      seek: (s: number) => calls.push(`seek ${s}`),
+      skipForward: (s?: number) => calls.push(`fwd ${s ?? 'default'}`),
+      skipBackward: (s?: number) => calls.push(`back ${s ?? 'default'}`),
+    };
+    const cleanup = attachSeekKeyboard(bar, engine);
+    const press = (key: string, init: KeyboardEventInit = {}) => {
+      const e = new KeyboardEvent('keydown', { key, cancelable: true, bubbles: true, ...init });
+      bar.dispatchEvent(e);
+      return e;
+    };
+    return { calls, cleanup, press };
+  }
+
+  it('maps slider keys to seeks', () => {
+    const { calls, press } = setup();
+    for (const key of ['ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End']) press(key);
+    expect(calls).toEqual(['back 5', 'fwd 5', 'back 5', 'fwd 5', 'back default', 'fwd default', 'seek 0', 'seek 100']);
+  });
+
+  it('prevents default only for keys it handles', () => {
+    const { press } = setup();
+    expect(press('ArrowLeft').defaultPrevented).toBe(true);
+    expect(press('Tab').defaultPrevented).toBe(false);
+    expect(press('ArrowLeft', { altKey: true }).defaultPrevented).toBe(false);
+  });
+
+  it('cleans up', () => {
+    const { calls, cleanup, press } = setup();
+    cleanup();
+    press('Home');
+    expect(calls).toEqual([]);
+  });
+});
+
+describe('isInteractiveTarget', () => {
+  it('is true for controls and their contents', () => {
+    document.body.innerHTML = '<button><span id="inner"></span></button><input id="input"><div id="plain"></div>';
+    expect(isInteractiveTarget(document.getElementById('inner'))).toBe(true);
+    expect(isInteractiveTarget(document.getElementById('input'))).toBe(true);
+    expect(isInteractiveTarget(document.getElementById('plain'))).toBe(false);
+    expect(isInteractiveTarget(document.body)).toBe(false);
+    expect(isInteractiveTarget(null)).toBe(false);
   });
 });

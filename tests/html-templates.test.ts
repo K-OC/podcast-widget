@@ -183,3 +183,40 @@ describe('renderPlaylist', () => {
     expect(items[2]).toContain('pw-playing');
   });
 });
+
+describe('accessibility', () => {
+  it('hides every icon from assistive tech', () => {
+    for (const svg of Object.values(ICONS)) {
+      expect(svg).toContain('aria-hidden="true"');
+      expect(svg).toContain('focusable="false"');
+    }
+  });
+
+  it('gives each playlist row a labelled play button and list semantics', () => {
+    const html = renderPlaylistItem(makeEpisode(), 0, { isPlaying: false, savedPosition: null });
+    expect(html).toContain('role="listitem"');
+    expect(html).toContain('<button type="button" class="pw-episode-play" aria-label="Play Test Show: Test Episode">');
+    expect(html).not.toContain('aria-current');
+  });
+
+  it('marks the playing row as current', () => {
+    const html = renderPlaylistItem(makeEpisode(), 0, { isPlaying: true, savedPosition: null });
+    expect(html).toContain('aria-current="true"');
+  });
+
+  it('names the icon-only links after their episode and show', () => {
+    const html = renderPlaylistItem(makeEpisode(), 0, {
+      isPlaying: false,
+      savedPosition: null,
+      feedPageUrl: (id) => `/podcast/${id}`,
+    });
+    expect(html).toContain('aria-label="Download episode: Test Episode"');
+    expect(html).toContain('aria-label="View show info: Test Show"');
+  });
+
+  it('keeps quotes in titles from breaking out of attributes', () => {
+    const html = renderPlaylistItem(makeEpisode({ title: 'A" onfocus="alert(1)' }), 0, { isPlaying: false, savedPosition: null });
+    expect(html).not.toContain('" onfocus="');
+    expect(html).toContain('aria-label="Play Test Show: A&quot; onfocus=&quot;alert(1)"');
+  });
+});

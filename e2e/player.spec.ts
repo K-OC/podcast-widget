@@ -354,6 +354,82 @@ test.describe('layout', () => {
 // Compared against screenshots in player.spec.ts-snapshots/. After an
 // intended visual change, run `npm run test:e2e -- --update-snapshots`.
 
+test.describe('keyboard and screen readers', () => {
+  test('full player is a modal dialog that takes and returns focus', async ({ page }) => {
+    await open(page);
+    const full = page.locator('#full');
+    await expect(full).toHaveAttribute('role', 'dialog');
+    await expect(full).toHaveAttribute('aria-modal', 'true');
+
+    await page.focus('#mini .pw-btn--expand');
+    await page.keyboard.press('Enter');
+    await expect(full).toBeVisible();
+    await expect(page.locator('#full .pw-btn-close')).toBeFocused();
+
+    // Tab stays inside the dialog
+    for (let i = 0; i < 30; i++) {
+      await page.keyboard.press('Tab');
+      expect(await page.evaluate(() => document.getElementById('full')!.contains(document.activeElement))).toBe(true);
+    }
+
+    await page.keyboard.press('Escape');
+    await expect(full).toBeHidden();
+    await expect(page.locator('#mini .pw-btn--expand')).toBeFocused();
+  });
+
+  test('shortcuts are off while the player is hidden', async ({ page }) => {
+    await open(page);
+    await page.locator('body').press(' ');
+    expect(await page.evaluate(() => (window as any).player.engine.isPlaying)).toBeFalsy();
+  });
+
+  test('space on a focused button activates that button, not the play shortcut', async ({ page }) => {
+    await open(page);
+    await openFull(page);
+    await waitForAudio(page);
+    await page.focus('#full .pw-btn--skip-fwd');
+    await page.keyboard.press(' ');
+    await expect.poll(() => currentTime(page)).toBeCloseTo(30, 0);
+    expect(await page.evaluate(() => (window as any).player.engine.isPlaying)).toBeFalsy();
+  });
+
+  test('play keeps keyboard focus when it swaps to pause', async ({ page }) => {
+    await open(page);
+    await openFull(page);
+    await page.focus('#full .pw-play-btn');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#full .pw-pause-btn')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#full .pw-play-btn')).toBeFocused();
+  });
+
+  test('seek bar is a focusable slider with a spoken time', async ({ page }) => {
+    await open(page);
+    await openFull(page);
+    await waitForAudio(page);
+    const bar = page.locator('#full .pw-progress-container');
+    await bar.focus();
+    await page.keyboard.press('End');
+    await expect.poll(() => currentTime(page)).toBeCloseTo(DURATION, 0);
+    await page.keyboard.press('Home');
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(() => currentTime(page)).toBeCloseTo(5, 0);
+    await expect(bar).toHaveAttribute('aria-valuetext', `00:05 of ${String(DURATION / 60).padStart(2, '0')}:00`);
+  });
+
+  test('playlist rows can be played from the keyboard', async ({ page }) => {
+    await open(page);
+    await openFull(page);
+    await expect(page.locator('#full .pw-playlist-items')).toHaveAttribute('role', 'list');
+    const play = page.getByRole('button', { name: 'Play Show c: Episode c' });
+    await play.focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => currentEpisodeId(page)).toBe('c');
+    await expect(page.locator('#full .pw-playlist-item[data-index="2"]')).toHaveAttribute('aria-current', 'true');
+    await expect(page.locator('#full .pw-playlist-item[data-index="0"]')).not.toHaveAttribute('aria-current');
+  });
+});
+
 test.describe('visual', () => {
   test('mini player', async ({ page }) => {
     await open(page);
